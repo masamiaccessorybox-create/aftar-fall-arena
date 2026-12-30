@@ -42,6 +42,16 @@
   .cell.me { outline: 2px solid #d4af37; outline-offset: -2px; }
   .cell.foe { outline: 2px solid #e06c5a; outline-offset: -2px; }
   .cell.tapped { outline: 3px solid #ffd75e; outline-offset: -3px; background: #4a3a12; }
+  .cell.tele { background: #6e2a22; border-color: #a03a2a; }
+  .cell.tele.mine { background: #4a3410; border-color: #a07a2a; }
+  /* 障害物：ひび割れ3段階（残HP割合）。HP数値は出さない */
+  .cell.obs { background: #241f18; }
+  .rock { position: absolute; inset: 12%; background: #5a5044; border: 2px solid #33291a; border-radius: 4px; }
+  .rock.s2 { background-color: #6b5a41; background-image: linear-gradient(115deg, transparent 46%, rgba(0,0,0,.55) 48%, transparent 51%); }
+  .rock.s3 { background-color: #7a4a32; background-image: linear-gradient(115deg, transparent 44%, rgba(0,0,0,.6) 47%, transparent 50%), linear-gradient(30deg, transparent 55%, rgba(0,0,0,.6) 58%, transparent 61%); }
+  .cell.parry { outline: 3px solid #3fd8e0; outline-offset: -3px; box-shadow: inset 0 0 8px #3fd8e0; }
+  .proj { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #ffd75e; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
+  .proj.foe { color: #ff8a76; }
   .dir { position: absolute; right: 1px; bottom: 0; font-size: 10px; color: #ffd75e; text-shadow: 0 0 3px #000; }
   /* 最新ログ1行 */
   #latestLog { background: #14110b; border-radius: 6px; padding: 4px 8px; font-size: 11px; color: #cfc096; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; min-height: 22px; }
@@ -52,21 +62,39 @@
   #handHead .ttl { white-space: nowrap; }
   #handHead .howto { white-space: nowrap; font-size: 10px; }
   #hand { display: flex; gap: 6px; margin-bottom: 8px; }
-  .hcard { flex: 1; background: #1a160f; border: 1px solid #4a3f28; border-radius: 9px; padding: 6px 4px; text-align: center; cursor: pointer; min-height: 56px; }
+  .hcard { flex: 1; background: #1a160f; border: 1px solid #4a3f28; border-radius: 9px; padding: 6px 4px; text-align: center; cursor: pointer; min-height: 56px; touch-action: none; }
+  .hcard.fired { border-color: #ffd75e; background: #4a3a12; }
   .hcard .nm { font-size: 14px; color: #e8e0cc; }
   .hcard .info { font-size: 10px; color: #9a937e; margin-top: 2px; }
   .hcard.sel { border: 2px solid #ffd75e; background: #241d10; }
   .hcard.sel .nm { color: #ffd75e; }
   .hcard.cant { opacity: 0.45; }
-  /* 下段：十字キーとボタン */
-  .controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  #dpad { display: grid; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); gap: 2px; }
-  #dpad button { padding: 0; font-size: 15px; color: #ffd75e; background: #2e2617; border-color: #8a6d2f; border-radius: 7px; touch-action: none; }
-  #dpad .blank { visibility: hidden; }
-  #dpad .center { background: #191410; border-color: #33291a; }
-  .sideBtns { display: flex; flex-direction: column; gap: 6px; flex: 0 0 128px; }
-  .sideBtns button { width: 100%; padding: 9px 6px; font-size: 13px; margin: 0; }
-  .hint { font-size: 10px; color: #9a937e; text-align: center; max-width: 110px; }
+  /* 下段：十字キー2個（左=移動／右=スキル発動）＋真ん中の隙間に横長ボタン2つ（v5.1、承認モック準拠） */
+  .controls { position: relative; height: 160px; }
+  .pad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 3px; position: absolute; top: 0; }
+  .pad button { padding: 0; font-size: 17px; border-radius: 9px; touch-action: none; }
+  .pad .blank { visibility: hidden; }
+  .pad .centerLbl { display: flex; align-items: center; justify-content: center; font-size: 10px; color: #777; background: #191410; border: 1px solid #333; border-radius: 9px; }
+  /* 左：移動十字キー（金系）。真ん中セルは「移動」ラベルのみで無機能 */
+  #dpad { left: 2px; }
+  #dpad button { color: #ffd75e; background: #2e2617; border-color: #8a6d2f; }
+  /* 右：スキル発動十字キー（赤系）。真ん中ボタン＝自分用 */
+  #skillPad { right: 2px; }
+  #skillPad button { color: #ff9a8a; background: #3a1414; border-color: #e05a4e; }
+  #skillPad #skillSelfBtn { background: #5a1f1a; border: 2px solid #e05a4e; color: #ffd9d4; font-size: 11px; font-weight: bold; }
+  .padLbl { position: absolute; top: 141px; font-size: 11px; color: #9a937e; }
+  .padLbl.left { left: 8px; }
+  .padLbl.right { right: 8px; color: #ff9a8a; }
+  /* 真ん中の横長ボタン：左右の十字キーは最大サイズのまま縮めず、隙間＋十字の四隅の空きに浮かせる */
+  .midBtn { position: absolute; left: 50%; transform: translateX(-50%); width: 124px; white-space: nowrap; z-index: 2; padding: 9px 2px; }
+  #parryBtn { top: 2px; background: #12303a; border: 2px solid #3fa7e0; color: #9fd8ff; font-size: 15px; font-weight: bold; }
+  #parryBtn small { font-size: 10px; color: #cfc096; font-weight: normal; }
+  #parryBtn.gold { background: #d4af37; color: #171410; }
+  /* 職業スキル：キャラ固有スキル未実装のため無効表示（将来キャラ追加時に有効化する） */
+  #jobBtn { top: 96px; background: #241d33; border: 2px solid #9a7fe0; color: #cdbcf5; font-size: 13px; font-weight: bold; }
+  #jobBtn small { font-size: 10px; color: #cfc096; font-weight: normal; }
+  /* 捨てるボタンは手札見出し行の右端へ小さく移した */
+  #discardBtn { margin-left: auto; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
   #winner { text-align: center; font-size: 19px; color: #ffd75e; padding: 4px; }
   #logs { display: none; }
 </style>
@@ -117,19 +145,24 @@
   </div>
   <div id="board"></div>
   <div id="latestLog">―</div>
-  <div id="handHead"><span class="ttl">手札</span><span class="pool" id="poolInfo">山札 あと3枚</span><span class="howto">盤面タップでそのマス／スワイプでその方向</span></div>
+  <div id="handHead"><span class="ttl">手札</span><span class="pool" id="poolInfo">山札 あと3枚</span><span class="howto">スワイプ／右十字で発動</span><button id="discardBtn">捨てる EN1</button></div>
   <div id="hand"></div>
   <div class="controls">
-    <div id="dpad">
+    <div id="dpad" class="pad">
       <span class="blank"></span><button data-dir="up">▲</button><span class="blank"></span>
-      <button data-dir="left">◀</button><span class="center"></span><button data-dir="right">▶</button>
+      <button data-dir="left">◀</button><span class="centerLbl">移動</span><button data-dir="right">▶</button>
       <span class="blank"></span><button data-dir="down">▼</button><span class="blank"></span>
     </div>
-    <div class="hint">十字キー長押しで<br>連続移動<br>（1歩=EN0.5）</div>
-    <div class="sideBtns">
-      <button id="useBtn">自分に使う</button>
-      <button id="discardBtn">捨てる（EN1）</button>
+    <div id="skillPad" class="pad">
+      <span class="blank"></span><button data-sdir="up">▲</button><span class="blank"></span>
+      <button data-sdir="left">◀</button><button id="skillSelfBtn">自分</button><button data-sdir="right">▶</button>
+      <span class="blank"></span><button data-sdir="down">▼</button><span class="blank"></span>
     </div>
+    <button id="parryBtn" class="midBtn">パリィ <small>EN 2</small></button>
+    <!-- 職業スキルボタン：キャラ固有スキルは未実装のため無効表示。将来キャラ追加時に有効化する想定 -->
+    <button id="jobBtn" class="midBtn" disabled>職業スキル <small>固有</small></button>
+    <div class="padLbl left">移動（長押しOK）</div>
+    <div class="padLbl right">スキル・真ん中は自分用</div>
   </div>
   <div id="winner" class="hidden"></div>
   <button id="rematchBtn" class="hidden" style="width:100%;margin-top:6px;">再戦する（両者の合意で開始）</button>
@@ -209,18 +242,13 @@ function selectedSkill() {
   return state.me.hand[selIdx] || null;
 }
 
-// ---- 操作：手札選択／盤面タップで使用／十字キー移動 ----
-$('useBtn').onclick = () => {
-  const k = selectedSkill();
-  if (!k) return;
-  if (k.kind !== 'heal') { flashErr('攻撃スキルは盤面のマスをタップして使います'); return; }
-  sendCmd('use:' + selIdx);
-};
+// ---- 操作：手札選択／手札スワイプで発動／盤面タップでマス指定／パリィ／十字キー移動／スキル十字キー ----
+$('parryBtn').onclick = () => sendCmd('parry');
 $('discardBtn').onclick = () => { if (selectedSkill()) sendCmd('discard:' + selIdx); };
 $('rematchBtn').onclick = () => sendCmd('rematch');
 
 const boardEl = $('board');
-const SWIPE_MIN_PX = 24; // これ未満の移動はタップ、以上はスワイプとして扱う
+const SWIPE_MIN_PX = 24; // 手札カード上でこれ以上の移動はスワイプ（発動）、未満はタップ（選択）
 let boardGesture = null;
 
 function flashCell(i) {
@@ -250,50 +278,99 @@ function swipeDirection(dx, dy) {
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? [1, 0] : [-1, 0];
   return dy >= 0 ? [0, 1] : [0, -1];
 }
-function swipeTargetCell(dx, dy) {
-  if (!state || !state.me) return -1;
-  const k = selectedSkill();
-  if (!k || k.kind === 'heal') return -1;
-  const [ux, uy] = swipeDirection(dx, dy);
-  const x = Math.min(9, Math.max(0, state.me.x + ux * k.range));
-  const y = Math.min(5, Math.max(0, state.me.y + uy * k.range));
-  return y * 10 + x;
-}
-function onBoardSwipe(dx, dy) {
-  const i = swipeTargetCell(dx, dy);
-  if (i < 0) return; // 回復などの自分対象スキルはスワイプでは発動しない
-  flashCell(i); // 発動直前に、既存のタップ枠で対象マスを一瞬見せる
-  if (!state || state.phase !== 'fighting') return;
-  const x = i % 10, y = Math.floor(i / 10);
-  sendCmd('use:' + selIdx + ':' + x + ',' + y);
-}
+// 盤面はタップ（マス指定）のみ。盤面スワイプでは発動しない（スワイプ発動は手札カード側へ移した）
 boardEl.addEventListener('pointerdown', ev => {
-  boardGesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, swiping: false };
+  boardGesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
   try { boardEl.setPointerCapture(ev.pointerId); } catch (e) {}
   ev.preventDefault();
-});
-boardEl.addEventListener('pointermove', ev => {
-  if (!boardGesture || ev.pointerId !== boardGesture.id) return;
-  const dx = ev.clientX - boardGesture.x, dy = ev.clientY - boardGesture.y;
-  if (Math.hypot(dx, dy) < SWIPE_MIN_PX) return;
-  boardGesture.swiping = true;
-  const i = swipeTargetCell(dx, dy);
-  if (i >= 0 && i !== tappedIdx) { tappedIdx = i; render(); } // 指を離す前から対象マスを表示
 });
 function finishBoardGesture(ev, cancelled) {
   if (!boardGesture || ev.pointerId !== boardGesture.id) return;
   const g = boardGesture;
   boardGesture = null;
-  if (cancelled) { tappedIdx = -1; render(); return; }
+  if (cancelled) return;
   const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
-  if (g.swiping || Math.hypot(dx, dy) >= SWIPE_MIN_PX) { onBoardSwipe(dx, dy); return; }
+  if (Math.hypot(dx, dy) >= SWIPE_MIN_PX) return; // 盤面スワイプは発動しない
   const i = boardCellAt(ev.clientX, ev.clientY);
   if (i >= 0) onCellTap(i);
 }
 boardEl.addEventListener('pointerup', ev => finishBoardGesture(ev, false));
 boardEl.addEventListener('pointercancel', ev => finishBoardGesture(ev, true));
 
-// 十字キー：押している間、同じ方向へ進み続ける
+// ---- 手札カードのスワイプで発動（カード選択＋方向指定が1操作で完結） ----
+let handGesture = null;      // スワイプ中は手札DOMを再構築しない（指の下の要素を壊さないため）
+let suppressHandClick = false;
+
+function fireCardSwipe(i, dx, dy) {
+  if (!state || state.phase !== 'fighting') return;
+  const k = state.me.hand && state.me.hand[i];
+  if (!k) return;
+  selIdx = i;
+  if (k.kind === 'heal') { sendCmd('use:' + i); return; } // 自分対象スキルは方向を問わず自分に使用
+  const [ux, uy] = swipeDirection(dx, dy);
+  const x = Math.min(9, Math.max(0, state.me.x + ux * k.range));
+  const y = Math.min(5, Math.max(0, state.me.y + uy * k.range));
+  flashCell(y * 10 + x); // 対象マスを盤面の枠で一瞬見せる
+  sendCmd('use:' + i + ':' + x + ',' + y);
+}
+function attachCardGesture(el) {
+  const i = Number(el.dataset.i);
+  el.addEventListener('pointerdown', ev => {
+    handGesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, el };
+    try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+    ev.preventDefault();
+  });
+  el.addEventListener('pointermove', ev => {
+    if (!handGesture || ev.pointerId !== handGesture.id) return;
+    const dx = ev.clientX - handGesture.x, dy = ev.clientY - handGesture.y;
+    if (Math.hypot(dx, dy) >= 8) el.style.transform = 'translate(' + (dx * 0.25) + 'px,' + (dy * 0.25) + 'px)';
+  });
+  const finish = (ev, cancelled) => {
+    if (!handGesture || ev.pointerId !== handGesture.id) return;
+    const g = handGesture;
+    handGesture = null;
+    el.style.transform = '';
+    if (!cancelled) {
+      const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+      if (Math.hypot(dx, dy) >= SWIPE_MIN_PX) {
+        suppressHandClick = true; // 直後の click で選択だけに化けないようにする
+        el.classList.add('fired');
+        fireCardSwipe(i, dx, dy);
+      }
+    }
+    render();
+  };
+  el.addEventListener('pointerup', ev => finish(ev, false));
+  el.addEventListener('pointercancel', ev => finish(ev, true));
+}
+
+// ---- スキル十字キー（右）：選択中スキルを押した方向へ発動。真ん中ボタン＝自分用 ----
+const SDIR = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+function fireSelectedDirection(dir) {
+  if (!state || state.phase !== 'fighting') return;
+  const k = selectedSkill();
+  if (!k) return;
+  if (k.kind === 'heal') { sendCmd('use:' + selIdx); return; } // 自分対象スキルは方向を問わず自分に使用
+  const [ux, uy] = SDIR[dir];
+  const x = Math.min(9, Math.max(0, state.me.x + ux * k.range));
+  const y = Math.min(5, Math.max(0, state.me.y + uy * k.range));
+  flashCell(y * 10 + x); // 対象マスを盤面の枠で一瞬見せる
+  sendCmd('use:' + selIdx + ':' + x + ',' + y);
+}
+document.querySelectorAll('#skillPad button[data-sdir]').forEach(btn => {
+  btn.addEventListener('pointerdown', ev => { ev.preventDefault(); fireSelectedDirection(btn.dataset.sdir); });
+  btn.addEventListener('contextmenu', ev => ev.preventDefault());
+});
+$('skillSelfBtn').addEventListener('pointerdown', ev => {
+  ev.preventDefault();
+  if (!state || state.phase !== 'fighting') return;
+  const k = selectedSkill();
+  if (!k) return;
+  if (k.kind !== 'heal') { flashErr('このスキルは自分には使えません'); return; }
+  sendCmd('use:' + selIdx); // 自分対象スキルを自分に使用（旧「自分に使う」ボタンの復活）
+});
+
+// 移動十字キー（左）：押している間、同じ方向へ進み続ける
 let padDir = null, padTimer = null;
 function padStart(dir) {
   padDir = dir;
@@ -304,20 +381,20 @@ function padStart(dir) {
 function padEnd() { padDir = null; clearInterval(padTimer); }
 document.querySelectorAll('#dpad button[data-dir]').forEach(btn => {
   const dir = btn.dataset.dir;
-  btn.addEventListener('pointerdown', ev => { ev.preventDefault(); btn.setPointerCapture(ev.pointerId); padStart(dir); });
+  btn.addEventListener('pointerdown', ev => { ev.preventDefault(); try { btn.setPointerCapture(ev.pointerId); } catch (e) {} padStart(dir); });
   btn.addEventListener('pointerup', padEnd);
   btn.addEventListener('pointercancel', padEnd);
   btn.addEventListener('contextmenu', ev => ev.preventDefault());
 });
 
-// キーボード（PC確認用）：矢印/WASD=移動、1〜3=手札選択、Enter=自分に使う、Backspace=捨てる
+// キーボード（PC確認用）：矢印/WASD=移動、1〜3=手札選択、Enter/Space=パリィ、Backspace=捨てる
 const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right' };
 let keyHeld = {};
 document.addEventListener('keydown', ev => {
   if (!state || state.phase !== 'fighting') return;
   if (KEYMAP[ev.key]) { keyHeld[ev.key] = true; sendCmd('move:' + KEYMAP[ev.key]); ev.preventDefault(); }
   else if (['1', '2', '3'].includes(ev.key)) { selIdx = Number(ev.key) - 1; render(); }
-  else if (ev.key === 'Enter') $('useBtn').click();
+  else if (ev.key === 'Enter' || ev.key === ' ') { $('parryBtn').click(); ev.preventDefault(); }
   else if (ev.key === 'Backspace') { $('discardBtn').click(); ev.preventDefault(); }
 });
 setInterval(() => { for (const k in keyHeld) if (keyHeld[k]) sendCmd('move:' + KEYMAP[k]); }, 140);
@@ -361,6 +438,12 @@ function render() {
   }
   const cells = $('board').children;
   for (let i = 0; i < 60; i++) { cells[i].className = 'cell'; cells[i].innerHTML = ''; }
+  // 障害物（ひび3段階で表示、HP数値は出さない）
+  (s.obstacles || []).forEach(o => {
+    const c = cells[o.y * 10 + o.x];
+    c.classList.add('obs');
+    c.innerHTML = '<div class="rock s' + o.stage + '"></div>';
+  });
   // 選択中スキルの射程範囲（4方向の直線）を薄く表示
   const k = selectedSkill();
   if (k && k.kind !== 'heal' && s.phase === 'fighting') {
@@ -372,24 +455,48 @@ function render() {
       }
     });
   }
+  // 近距離スキルの予告マス（攻撃ライン）
+  (s.telegraphs || []).forEach(t => {
+    const c = cells[t.y * 10 + t.x];
+    c.classList.add('tele');
+    if (t.mine) c.classList.add('mine');
+  });
   if (tappedIdx >= 0) cells[tappedIdx].classList.add('tapped');
   const mc = cells[s.me.y * 10 + s.me.x];
   mc.classList.add('me'); mc.innerHTML = cellContent(s.youAre, s.me.facing);
+  if (s.me.parryActive) mc.classList.add('parry'); // パリィ中は自分の表示も変わる
   if (s.opponent) {
     const oc = cells[s.opponent.y * 10 + s.opponent.x];
     oc.classList.add('foe'); oc.innerHTML = cellContent(3 - s.youAre, s.opponent.facing);
+    if (s.opponent.parryActive) oc.classList.add('parry'); // 相手のパリィ中も見える
   }
-  // 手札3枚
-  $('poolInfo').textContent = '山札 あと' + (s.me.poolCount != null ? s.me.poolCount : 0) + '枚';
-  $('hand').innerHTML = (s.me.hand || []).map((c, i) =>
-    '<div class="hcard' + (i === selIdx ? ' sel' : '') + (s.me.en * 10 < c.cost ? ' cant' : '') + '" data-i="' + i + '">'
-    + '<div class="nm">' + c.name + '</div>'
-    + '<div class="info">' + (c.kind === 'heal' ? '回復 ' + c.dice + 'd+' + c.plus : '射程' + c.range + ' / ' + c.dice + 'd+' + c.plus) + '<br>EN ' + (c.cost / 10) + '</div></div>').join('');
-  document.querySelectorAll('.hcard').forEach(el => {
-    el.addEventListener('click', () => { selIdx = Number(el.dataset.i); render(); });
+  // 飛翔体（弾）。キャラのいるマスではキャラ表示を優先する
+  (s.projectiles || []).forEach(p => {
+    const c = cells[p.y * 10 + p.x];
+    if (c.innerHTML) return;
+    const arrow = p.dx > 0 ? '▶' : p.dx < 0 ? '◀' : p.dy > 0 ? '▼' : '▲';
+    c.innerHTML = '<span class="proj' + (p.mine ? '' : ' foe') + '">●' + arrow + '</span>';
   });
-  $('useBtn').disabled = !k || s.phase !== 'fighting';
-  $('useBtn').textContent = k && k.kind === 'heal' ? '回復を使う' : '自分に使う';
+  // 手札3枚（カードのスワイプ操作中はDOMを再構築しない）
+  $('poolInfo').textContent = '山札 あと' + (s.me.poolCount != null ? s.me.poolCount : 0) + '枚';
+  if (!handGesture) {
+    $('hand').innerHTML = (s.me.hand || []).map((c, i) =>
+      '<div class="hcard' + (i === selIdx ? ' sel' : '') + (s.me.en * 10 < c.cost ? ' cant' : '') + '" data-i="' + i + '">'
+      + '<div class="nm">' + c.name + '</div>'
+      + '<div class="info">' + (c.kind === 'heal' ? '回復 ' + c.dice + 'd+' + c.plus : (c.projectile ? '弾 ' : '近 ') + '射程' + c.range + ' / ' + c.dice + 'd+' + c.plus) + '<br>EN ' + (c.cost / 10) + '</div></div>').join('');
+    document.querySelectorAll('.hcard').forEach(el => {
+      el.addEventListener('click', () => {
+        if (suppressHandClick) { suppressHandClick = false; return; } // スワイプ発動直後のclickは選択にしない
+        selIdx = Number(el.dataset.i); render();
+      });
+      attachCardGesture(el);
+    });
+  }
+  // パリィボタン：CDなし・EN2のみ（v5.1）。受付中は見た目を変え、EN不足時は押せない見た目にする
+  const pb = $('parryBtn');
+  if (s.phase !== 'fighting') { pb.disabled = true; pb.innerHTML = 'パリィ <small>EN 2</small>'; pb.classList.remove('gold'); }
+  else if (s.me.parryActive) { pb.disabled = true; pb.textContent = 'パリィ中！'; pb.classList.add('gold'); }
+  else { pb.disabled = s.me.en * 10 < 20; pb.innerHTML = 'パリィ <small>EN 2</small>'; pb.classList.remove('gold'); }
   $('discardBtn').disabled = !k || s.phase !== 'fighting';
   // 最新ログ1行（全文は保持するが表示は先頭のみ）
   $('latestLog').textContent = (s.logs && s.logs.length) ? s.logs[0] : '―';
