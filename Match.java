@@ -3,7 +3,7 @@ import java.util.*;
 /**
  * 新アリーナの対戦ロジック（リアルタイム型）。
  * - 移動はいつでも可能。ただし1マスごとにリソース（EN）を消費する（4方向のみ・斜めなし）
- * - ENは時間で回復する（最大10.0、毎秒+1.0）
+ * - ENは時間で回復する（最大10.0、毎秒+0.7）
  * - スキルは手札3枚＋山札プール方式：デッキ6スキルが山札。開始時に手札3枚を引く
  * - 手札のスキルを使う／捨てると捨て札へ行き、空いた枠にプールから1枚引く。
  *   プールが空なら捨て札をシャッフルして新しいプールにする
@@ -17,8 +17,8 @@ public class Match {
     static final int W = 10, H = 6;
     static final int MAX_HP = 30;
     static final int MAX_EN = 100;          // 0.1単位（100 = 10.0）
-    static final int REGEN_PER_TICK = 1;    // 100msごとに+0.1 → 毎秒+1.0
-    static final int MOVE_COST = 2;         // 1歩（4方向1マス）= 0.2。斜め移動はなし
+    static final int REGEN_HUNDREDTHS_PER_TICK = 7; // 100msごとに+0.07 → 毎秒+0.7（0.01単位で蓄積し0.1単位へ繰り上げ）
+    static final int MOVE_COST = 5;         // 1歩（4方向1マス）= 0.5。斜め移動はなし
     static final int DISCARD_COST = 10;     // 破棄 = 1.0
     static final int HAND_SIZE = 3;         // 手札は常に3枚まで
     static final long MOVE_CD_MS = 150;
@@ -26,6 +26,7 @@ public class Match {
     static class Fighter {
         String name, token;
         int x, y, hp = MAX_HP, en = MAX_EN;
+        int regenAccHundredths = 0; // EN回復の端数（0.01単位）
         String facing = "right";
         List<Skill> loadout = Skill.defaultLoadout();
         List<Skill> hand = new ArrayList<>();       // 手札（最大3枚）
@@ -89,18 +90,24 @@ public class Match {
 
     synchronized void reset() {
         for (Fighter f : new Fighter[]{p1, p2}) {
-            f.hp = MAX_HP; f.en = MAX_EN; f.rematch = false;
+            f.hp = MAX_HP; f.en = MAX_EN; f.regenAccHundredths = 0; f.rematch = false;
         }
         winner = null;
         logs.clear();
         start();
     }
 
-    /** 100msごとの時間経過処理（EN回復）。 */
+    /** 100msごとの時間経過処理（EN回復：毎秒+0.7、端数は0.01単位で蓄積）。 */
     synchronized void tick() {
         if (!phase.equals("fighting")) return;
         for (Fighter f : new Fighter[]{p1, p2}) {
-            if (f != null) f.en = Math.min(MAX_EN, f.en + REGEN_PER_TICK);
+            if (f == null) continue;
+            f.regenAccHundredths += REGEN_HUNDREDTHS_PER_TICK;
+            while (f.regenAccHundredths >= 10) {
+                f.regenAccHundredths -= 10;
+                f.en = Math.min(MAX_EN, f.en + 1); // +0.1
+            }
+            if (f.en >= MAX_EN) f.regenAccHundredths = 0;
         }
     }
 

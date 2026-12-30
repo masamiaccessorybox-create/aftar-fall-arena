@@ -35,7 +35,7 @@
   .barlbl { font-size: 10px; color: #9a937e; display: flex; justify-content: space-between; }
   .portrait { width: 30px; height: 30px; object-fit: contain; float: left; margin-right: 6px; image-rendering: pixelated; }
   /* 盤面 */
-  #board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin-bottom: 6px; }
+  #board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin-bottom: 6px; touch-action: none; }
   .cell { aspect-ratio: 1; background: #1d1913; border: 1px solid #33291a; border-radius: 4px; position: relative; overflow: hidden; cursor: pointer; }
   .cell img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
   .cell.lane { background: #2e2410; }
@@ -48,7 +48,9 @@
   /* 手札 */
   #handHead { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9a937e; margin-bottom: 4px; }
   #handHead .ttl { color: #ffd75e; font-size: 12px; }
-  #handHead .pool { border: 1px solid #4a3f28; border-radius: 10px; padding: 1px 8px; }
+  #handHead .pool { border: 1px solid #4a3f28; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
+  #handHead .ttl { white-space: nowrap; }
+  #handHead .howto { white-space: nowrap; font-size: 10px; }
   #hand { display: flex; gap: 6px; margin-bottom: 8px; }
   .hcard { flex: 1; background: #1a160f; border: 1px solid #4a3f28; border-radius: 9px; padding: 6px 4px; text-align: center; cursor: pointer; min-height: 56px; }
   .hcard .nm { font-size: 14px; color: #e8e0cc; }
@@ -115,7 +117,7 @@
   </div>
   <div id="board"></div>
   <div id="latestLog">―</div>
-  <div id="handHead"><span class="ttl">手札</span><span class="pool" id="poolInfo">山札 あと3枚</span><span>タップで選択 → 盤面タップで使用</span></div>
+  <div id="handHead"><span class="ttl">手札</span><span class="pool" id="poolInfo">山札 あと3枚</span><span class="howto">盤面タップでそのマス／スワイプでその方向</span></div>
   <div id="hand"></div>
   <div class="controls">
     <div id="dpad">
@@ -123,7 +125,7 @@
       <button data-dir="left">◀</button><span class="center"></span><button data-dir="right">▶</button>
       <span class="blank"></span><button data-dir="down">▼</button><span class="blank"></span>
     </div>
-    <div class="hint">十字キー長押しで<br>連続移動<br>（1歩=EN0.2）</div>
+    <div class="hint">十字キー長押しで<br>連続移動<br>（1歩=EN0.5）</div>
     <div class="sideBtns">
       <button id="useBtn">自分に使う</button>
       <button id="discardBtn">捨てる（EN1）</button>
@@ -218,11 +220,17 @@ $('discardBtn').onclick = () => { if (selectedSkill()) sendCmd('discard:' + selI
 $('rematchBtn').onclick = () => sendCmd('rematch');
 
 const boardEl = $('board');
-function onCellTap(i) {
+const SWIPE_MIN_PX = 24; // これ未満の移動はタップ、以上はスワイプとして扱う
+let boardGesture = null;
+
+function flashCell(i) {
   tappedIdx = i;
   clearTimeout(tappedTimer);
   tappedTimer = setTimeout(() => { tappedIdx = -1; render(); }, 350);
   render();
+}
+function onCellTap(i) {
+  flashCell(i);
   if (!state || state.phase !== 'fighting') return;
   const k = selectedSkill();
   if (!k) return;
@@ -230,6 +238,60 @@ function onCellTap(i) {
   // 自分対象スキルは自分のマスをタップしても発動する。それ以外はマス指定で使用
   sendCmd('use:' + selIdx + ':' + x + ',' + y);
 }
+function boardCellAt(clientX, clientY) {
+  const r = boardEl.getBoundingClientRect();
+  if (clientX < r.left || clientX >= r.right || clientY < r.top || clientY >= r.bottom) return -1;
+  const x = Math.min(9, Math.max(0, Math.floor((clientX - r.left) / r.width * 10)));
+  const y = Math.min(5, Math.max(0, Math.floor((clientY - r.top) / r.height * 6)));
+  return y * 10 + x;
+}
+function swipeDirection(dx, dy) {
+  // 斜めに流れても、移動量が大きい方の軸に寄せて4方向にする
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? [1, 0] : [-1, 0];
+  return dy >= 0 ? [0, 1] : [0, -1];
+}
+function swipeTargetCell(dx, dy) {
+  if (!state || !state.me) return -1;
+  const k = selectedSkill();
+  if (!k || k.kind === 'heal') return -1;
+  const [ux, uy] = swipeDirection(dx, dy);
+  const x = Math.min(9, Math.max(0, state.me.x + ux * k.range));
+  const y = Math.min(5, Math.max(0, state.me.y + uy * k.range));
+  return y * 10 + x;
+}
+function onBoardSwipe(dx, dy) {
+  const i = swipeTargetCell(dx, dy);
+  if (i < 0) return; // 回復などの自分対象スキルはスワイプでは発動しない
+  flashCell(i); // 発動直前に、既存のタップ枠で対象マスを一瞬見せる
+  if (!state || state.phase !== 'fighting') return;
+  const x = i % 10, y = Math.floor(i / 10);
+  sendCmd('use:' + selIdx + ':' + x + ',' + y);
+}
+boardEl.addEventListener('pointerdown', ev => {
+  boardGesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, swiping: false };
+  try { boardEl.setPointerCapture(ev.pointerId); } catch (e) {}
+  ev.preventDefault();
+});
+boardEl.addEventListener('pointermove', ev => {
+  if (!boardGesture || ev.pointerId !== boardGesture.id) return;
+  const dx = ev.clientX - boardGesture.x, dy = ev.clientY - boardGesture.y;
+  if (Math.hypot(dx, dy) < SWIPE_MIN_PX) return;
+  boardGesture.swiping = true;
+  const i = swipeTargetCell(dx, dy);
+  if (i >= 0 && i !== tappedIdx) { tappedIdx = i; render(); } // 指を離す前から対象マスを表示
+});
+function finishBoardGesture(ev, cancelled) {
+  if (!boardGesture || ev.pointerId !== boardGesture.id) return;
+  const g = boardGesture;
+  boardGesture = null;
+  if (cancelled) { tappedIdx = -1; render(); return; }
+  const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+  if (g.swiping || Math.hypot(dx, dy) >= SWIPE_MIN_PX) { onBoardSwipe(dx, dy); return; }
+  const i = boardCellAt(ev.clientX, ev.clientY);
+  if (i >= 0) onCellTap(i);
+}
+boardEl.addEventListener('pointerup', ev => finishBoardGesture(ev, false));
+boardEl.addEventListener('pointercancel', ev => finishBoardGesture(ev, true));
 
 // 十字キー：押している間、同じ方向へ進み続ける
 let padDir = null, padTimer = null;
@@ -267,7 +329,7 @@ function buildBoard() {
   for (let i = 0; i < 60; i++) {
     const d = document.createElement('div');
     d.className = 'cell';
-    d.addEventListener('click', () => onCellTap(i));
+    // タップ／スワイプの判定は盤面全体の pointer イベント側で行う
     b.appendChild(d);
   }
 }
