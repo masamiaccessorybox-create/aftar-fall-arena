@@ -10,6 +10,9 @@ public class Skill {
         this.range = range; this.cost = cost; this.dice = dice; this.plus = plus;
     }
 
+    /** 照準の方式：healは自分、攻撃スキルは直線（スワイプ方向）。将来マス指定スキルは "cell" を使う。 */
+    String aim() { return kind.equals("heal") ? "self" : "line"; }
+
     /** 既定の6スキル（ダイス目1〜6）。後でキャラ／デッキ選択に差し替える前提の叩き台。 */
     static List<Skill> defaultLoadout() {
         List<Skill> l = new ArrayList<>();
@@ -24,7 +27,7 @@ public class Skill {
 
     String toJson() {
         return "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"kind\":\"" + kind
-                + "\",\"range\":" + range + ",\"cost\":" + cost
+                + "\",\"aim\":\"" + aim() + "\",\"range\":" + range + ",\"cost\":" + cost
                 + ",\"dice\":" + dice + ",\"plus\":" + plus + "}";
     }
 }

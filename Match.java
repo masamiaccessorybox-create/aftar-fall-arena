@@ -120,7 +120,7 @@ public class Match {
             me.setSkill = null;
             return null;
         }
-        if (cmd.equals("use")) {
+        if (cmd.equals("use") || cmd.startsWith("use:")) {
             if (me.setSkill == null) return "スキルがセットされていません";
             Skill s = me.setSkill;
             if (me.en < s.cost) return "ENが足りません";
@@ -132,15 +132,29 @@ public class Match {
                 addLog(me.name + "の回復！ HPが" + h + "回復");
                 return null;
             }
+            // 攻撃スキルは方向指定（スワイプ）が必須。その方向の直線上に相手がいれば命中
+            String dir = cmd.startsWith("use:") ? cmd.substring(4) : "";
+            if (!dir.equals("up") && !dir.equals("down") && !dir.equals("left") && !dir.equals("right")) {
+                return "打つ方向をスワイプで指定してください";
+            }
             if (foe == null) return "相手がいません";
-            int dist = Math.abs(me.x - foe.x) + Math.abs(me.y - foe.y);
-            if (dist > s.range) return "射程外です（あと" + (dist - s.range) + "マス）";
+            me.facing = dir;
+            me.en -= s.cost;
+            me.setSkill = null;
+            int dx = dir.equals("right") ? 1 : dir.equals("left") ? -1 : 0;
+            int dy = dir.equals("down") ? 1 : dir.equals("up") ? -1 : 0;
+            boolean hit = false;
+            for (int i = 1; i <= s.range; i++) {
+                if (me.x + dx * i == foe.x && me.y + dy * i == foe.y) { hit = true; break; }
+            }
+            if (!hit) {
+                addLog(me.name + "の" + s.name + "は外れた！");
+                return null;
+            }
             int dmg = rollDice(s.dice) + s.plus;
             boolean back = isBehind(me, foe);
             if (back) dmg = (int) Math.floor(dmg * 1.5);
             foe.hp -= dmg;
-            me.en -= s.cost;
-            me.setSkill = null;
             addLog(me.name + "の" + s.name + "！" + (back ? "背後からの一撃！" : "") + foe.name + "に" + dmg + "ダメージ");
             if (foe.hp <= 0) {
                 foe.hp = 0;
