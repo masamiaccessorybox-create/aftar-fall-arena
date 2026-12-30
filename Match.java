@@ -95,6 +95,9 @@ public class Match {
     String phase = "waiting"; // waiting / fighting / finished
     String winner = null;
     final Deque<String> logs = new ArrayDeque<>();
+    // v5.3：エフェクト／効果音用の構造化イベント（連番つき、直近分だけ保持）。ルールには影響しない表示専用の情報
+    final Deque<String> events = new ArrayDeque<>();
+    long eventSeq = 0;
     final List<Projectile> projectiles = new ArrayList<>();
     final List<PendingMelee> pendingMelees = new ArrayList<>();
     final List<PendingShot> pendingShots = new ArrayList<>();
@@ -109,6 +112,13 @@ public class Match {
         while (logs.size() > 6) logs.removeLast();
     }
 
+    /** v5.3：クライアントがエフェクトと効果音を出すためのイベントを記録する（type／発生マス／数値）。 */
+    synchronized void addEvent(String type, int x, int y, int v) {
+        eventSeq++;
+        events.addLast("{\"seq\":" + eventSeq + ",\"type\":\"" + type + "\",\"x\":" + x + ",\"y\":" + y + ",\"v\":" + v + "}");
+        while (events.size() > 30) events.removeFirst();
+    }
+
     boolean parryActive(Fighter f, long now) { return f != null && now <= f.parryUntil; }
 
     /** v5.2：ため中かどうか（遠距離のため待ち、または近距離の予告中）。ため中は移動も他のスキル使用もできない。 */
@@ -121,6 +131,7 @@ public class Match {
 
     /** ダメージ適用と勝敗判定。戻り値：対戦が終了したか。 */
     synchronized boolean applyDamage(Fighter victim, int dmg) {
+        addEvent("damage", victim.x, victim.y, dmg); // v5.3：ダメージ数字用
         victim.hp -= dmg;
         if (victim.hp <= 0) {
             victim.hp = 0;
@@ -136,10 +147,12 @@ public class Match {
     /** 障害物へダメージ。HPが0になったら壊れて通常マスに戻る。 */
     synchronized void damageObstacle(int x, int y, int dmg) {
         if (obsHp[x][y] <= 0) return;
+        addEvent("obshit", x, y, dmg); // v5.3：障害物へのダメージ数字用
         obsHp[x][y] -= dmg;
         if (obsHp[x][y] <= 0) {
             obsHp[x][y] = 0;
             addLog("障害物が壊れた！");
+            addEvent("obsbreak", x, y, 0); // v5.3：破壊エフェクト用
         }
     }
 
@@ -246,6 +259,7 @@ public class Match {
         }
         winner = null;
         logs.clear();
+        events.clear(); // v5.3：eventSeq は単調増加のまま維持する（クライアントの未処理判定が壊れないように）
         start();
     }
 
@@ -284,6 +298,7 @@ public class Match {
             pr.nextMoveAt = now + PROJECTILE_MS_PER_CELL;
             projectiles.add(pr);
             addLog(ps.attacker.name + "は" + ps.skill.name + "を放った！");
+            addEvent("shoot", ps.attacker.x, ps.attacker.y, 0); // v5.3：発射音用
         }
     }
 
@@ -318,6 +333,7 @@ public class Match {
                         // パリィ成功：弾を跳ね返す（所有者が入れ替わり、逆向きに飛ぶ。相手も回避／パリィ可能）
                         // 跳ね返した弾は消さず、その場から逆向きに飛ばす
                         addLog(target.name + "のパリィ！" + pr.owner.name + "の" + pr.skill.name + "を跳ね返した！");
+                        addEvent("parry", target.x, target.y, 0); // v5.3：パリィ成功エフェクト／音用
                         pr.owner = target;
                         pr.dx = -pr.dx;
                         pr.dy = -pr.dy;
@@ -367,6 +383,7 @@ public class Match {
                     if (parryActive(foe, now)) {
                         int ref = dmg / 2; // 近距離パリィ反射はダメージの50%（切り捨て）
                         addLog(foe.name + "のパリィ！" + pm.attacker.name + "に" + ref + "ダメージを反射");
+                        addEvent("parry", foe.x, foe.y, ref); // v5.3：パリィ成功エフェクト／音用（反射ダメージは applyDamage 側でも damage として出る）
                         applyDamage(pm.attacker, ref);
                     } else {
                         addLog(pm.attacker.name + "の" + pm.skill.name + "！" + foe.name + "に" + dmg + "ダメージ");
@@ -633,6 +650,7 @@ public class Match {
                 me.en -= s.cost;
                 consumeFromHand(me, idx);
                 addLog(me.name + "の回復！ HPが" + h + "回復");
+                addEvent("heal", me.x, me.y, h); // v5.3：回復数字／音用
                 return null;
             }
             if (foe == null) return "相手がいません";
@@ -788,7 +806,16 @@ public class Match {
         sb.append(",\"logs\":[");
         boolean first = true;
         for (String l : logs) { if (!first) sb.append(","); first = false; sb.append("\"").append(esc(l)).append("\""); }
-        sb.append("]}");
+        sb.append("]");
+        // v5.3：エフェクト／効果音用のイベント（連番つき。クライアントは未処理ぶんだけ再生する）
+        // stateJson は無同期なので、追加・削除と競合しないようイベントの直列化だけ同期ブロックで守る
+        synchronized (this) {
+            sb.append(",\"events\":[");
+            boolean firstEv = true;
+            for (String e : events) { if (!firstEv) sb.append(","); firstEv = false; sb.append(e); }
+            sb.append("]");
+        }
+        sb.append("}");
         return sb.toString();
     }
 

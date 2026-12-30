@@ -22,6 +22,7 @@
   #topbar .title { color: #d4af37; font-weight: bold; letter-spacing: 1px; font-size: 13px; }
   #topbar .spacer { flex: 1; }
   #leaveBtn { padding: 3px 8px; font-size: 11px; border-color: #4a3f28; }
+  #muteBtn { padding: 3px 8px; font-size: 11px; border-color: #4a3f28; }
   /* HP・EN帯 */
   .fighters { display: flex; gap: 6px; margin-bottom: 6px; }
   .fbox { flex: 1; background: #171410; border: 1px solid #4a3f28; border-radius: 8px; padding: 6px 7px; overflow: hidden; }
@@ -35,7 +36,20 @@
   .barlbl { font-size: 10px; color: #9a937e; display: flex; justify-content: space-between; }
   .portrait { width: 30px; height: 30px; object-fit: contain; float: left; margin-right: 6px; image-rendering: pixelated; }
   /* 盤面 */
-  #board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin-bottom: 6px; touch-action: none; }
+  #boardWrap { position: relative; margin-bottom: 6px; }
+  #board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; touch-action: none; }
+  /* v5.3：エフェクト専用レイヤー（盤面に重ねる。操作は透過させる） */
+  #fxLayer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  .fxNum { position: absolute; transform: translate(-50%, -50%); font-weight: bold; font-size: 17px; color: #ffb03a; text-shadow: 0 0 4px #000, 0 1px 2px #000; white-space: nowrap; animation: fxFloat .9s ease-out forwards; }
+  .fxNum.heal { color: #8fe388; }
+  .fxNum.obs { color: #cfc4ae; font-size: 13px; }
+  .fxNum.parry { color: #6ff3ff; font-size: 16px; letter-spacing: 1px; }
+  .fxNum.brk { color: #e8b07a; font-size: 13px; }
+  @keyframes fxFloat { 0% { opacity: 0; margin-top: 6px; } 15% { opacity: 1; } 100% { opacity: 0; margin-top: -32px; } }
+  .fxRing { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border: 3px solid #6ff3ff; border-radius: 50%; box-shadow: 0 0 12px #3fd8e0, inset 0 0 8px #3fd8e0; animation: fxRing .45s ease-out forwards; }
+  @keyframes fxRing { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.55); opacity: 0; } }
+  .fxSpark { position: absolute; width: 5px; height: 5px; margin: -2px 0 0 -2px; border-radius: 50%; background: #aef7ff; box-shadow: 0 0 6px #3fd8e0; }
+  .fxDebris { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; background: #8a6f4d; border: 1px solid #4a3a26; }
   /* v5.2：ダンジョン背景（board-bg.webp）が読み込めた時だけ敷く。失敗時は従来の単色タイルのまま（フォールバック）。
      背景側に目地があるため、マスは透明にし、区切りはごく薄い線だけにする（二重の目地を避ける） */
   #board.has-bg { background-image: url('/img/board-bg.webp'); background-size: 100% 100%; background-repeat: no-repeat; }
@@ -142,6 +156,7 @@
     <span id="phaseText"></span>
     <span class="spacer"></span>
     <span id="connState">接続中…</span>
+    <button id="muteBtn" title="効果音のオン／オフ">🔊</button>
     <button id="leaveBtn">退出</button>
   </div>
   <div class="fighters">
@@ -160,7 +175,7 @@
       <div class="bar en" id="opEnBar"><div></div></div>
     </div>
   </div>
-  <div id="board"></div>
+  <div id="boardWrap"><div id="board"></div><div id="fxLayer"></div></div>
   <div id="latestLog">―</div>
   <div id="handHead"><span class="ttl">手札</span><span class="pool" id="poolInfo">山札 あと3枚</span><span class="howto">スワイプ／右十字で発動</span><button id="discardBtn">捨てる EN1</button></div>
   <div id="hand"></div>
@@ -256,6 +271,131 @@ function sendCmd(cmd) {
 }
 let errTimer = null;
 function flashErr(msg) { if (!msg) return; $('err').textContent = msg; clearTimeout(errTimer); errTimer = setTimeout(() => $('err').textContent = '', 1800); }
+
+// ---- v5.3：効果音（WebAudio合成、外部ファイルなし） ----
+let actx = null, masterGain = null, noiseBuf = null;
+let muted = localStorage.getItem('afa-muted') === '1';
+function initAudio() {
+  if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = actx.createGain();
+    masterGain.gain.value = muted ? 0 : 0.22; // 音量は控えめに
+    masterGain.connect(actx.destination);
+    noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  } catch (e) { actx = null; }
+}
+document.addEventListener('pointerdown', initAudio); // 自動再生制限対策：初回タップで初期化
+function tone(freqFrom, freqTo, dur, type, vol, delay) {
+  if (!actx || muted) return;
+  const t0 = actx.currentTime + (delay || 0);
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'sine';
+  o.frequency.setValueAtTime(freqFrom, t0);
+  if (freqTo && freqTo !== freqFrom) o.frequency.exponentialRampToValueAtTime(Math.max(1, freqTo), t0 + dur);
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g); g.connect(masterGain);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function noiseHit(dur, filterType, freqFrom, freqTo, vol, delay) {
+  if (!actx || muted) return;
+  const t0 = actx.currentTime + (delay || 0);
+  const src = actx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+  const f = actx.createBiquadFilter(); f.type = filterType;
+  f.frequency.setValueAtTime(freqFrom, t0);
+  if (freqTo && freqTo !== freqFrom) f.frequency.exponentialRampToValueAtTime(Math.max(10, freqTo), t0 + dur);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(masterGain);
+  src.start(t0); src.stop(t0 + dur + 0.02);
+}
+const sfx = {
+  parry() { tone(2093, 2093, 0.22, 'triangle', 0.5); tone(2960, 2960, 0.18, 'sine', 0.35); noiseHit(0.05, 'highpass', 5000, 5000, 0.15); }, // 金属の「キンッ」
+  hit() { tone(160, 55, 0.14, 'sine', 0.7); noiseHit(0.08, 'lowpass', 600, 200, 0.4); }, // 鈍い打撃音
+  obsHit() { tone(140, 70, 0.1, 'sine', 0.35); noiseHit(0.06, 'lowpass', 900, 300, 0.25); }, // 障害物への当たり（控えめ）
+  shoot() { noiseHit(0.16, 'bandpass', 2800, 700, 0.4); }, // シュッという発射音
+  brk() { noiseHit(0.4, 'lowpass', 900, 180, 0.6); tone(95, 40, 0.3, 'sine', 0.5); noiseHit(0.12, 'lowpass', 700, 250, 0.3, 0.07); }, // 崩れる音
+  heal() { tone(523, 523, 0.22, 'sine', 0.3); tone(659, 659, 0.22, 'sine', 0.3, 0.07); tone(784, 784, 0.3, 'sine', 0.3, 0.14); }, // 柔らかい上昇音
+};
+function updateMuteBtn() { $('muteBtn').textContent = muted ? '🔇' : '🔊'; }
+$('muteBtn').onclick = () => {
+  muted = !muted;
+  localStorage.setItem('afa-muted', muted ? '1' : '0');
+  initAudio();
+  if (masterGain) masterGain.gain.value = muted ? 0 : 0.22;
+  updateMuteBtn();
+};
+updateMuteBtn();
+
+// ---- v5.3：エフェクト（サーバーの events を差分検出して再生する） ----
+let lastEventSeq = null;
+function fxPos(x, y) { return { left: ((x + 0.5) * 10) + '%', top: ((y + 0.5) * 100 / 6) + '%' }; }
+function fxSpawn(el, x, y, lifeMs) {
+  const p = fxPos(x, y);
+  el.style.left = p.left; el.style.top = p.top;
+  $('fxLayer').appendChild(el);
+  setTimeout(() => el.remove(), lifeMs);
+}
+function fxFloatText(text, cls, x, y) {
+  const d = document.createElement('div');
+  d.className = 'fxNum ' + cls;
+  d.textContent = text;
+  fxSpawn(d, x, y, 950);
+}
+function fxParticles(x, y, cls, count, color) {
+  for (let i = 0; i < count; i++) {
+    const s = document.createElement('div');
+    s.className = cls;
+    if (color) s.style.background = color;
+    const p = fxPos(x, y);
+    s.style.left = p.left; s.style.top = p.top;
+    $('fxLayer').appendChild(s);
+    const ang = Math.PI * 2 * i / count + Math.random() * 0.5;
+    const dist = 16 + Math.random() * 18;
+    s.animate([
+      { transform: 'translate(0,0)', opacity: 1 },
+      { transform: 'translate(' + Math.cos(ang) * dist + 'px,' + (Math.sin(ang) * dist + 8) + 'px)', opacity: 0 }
+    ], { duration: 380 + Math.random() * 150, easing: 'ease-out' });
+    setTimeout(() => s.remove(), 560);
+  }
+}
+function playEventFx(e) {
+  if (e.type === 'parry') {
+    const ring = document.createElement('div');
+    ring.className = 'fxRing';
+    fxSpawn(ring, e.x, e.y, 500);
+    fxParticles(e.x, e.y, 'fxSpark', 6);
+    fxFloatText('パリィ！', 'parry', e.x, e.y);
+    sfx.parry();
+  } else if (e.type === 'damage') {
+    fxFloatText(String(e.v), '', e.x, e.y);
+    sfx.hit();
+  } else if (e.type === 'heal') {
+    fxFloatText('+' + e.v, 'heal', e.x, e.y);
+    sfx.heal();
+  } else if (e.type === 'obshit') {
+    fxFloatText(String(e.v), 'obs', e.x, e.y);
+    sfx.obsHit();
+  } else if (e.type === 'obsbreak') {
+    fxParticles(e.x, e.y, 'fxDebris', 7);
+    fxFloatText('破壊！', 'brk', e.x, e.y);
+    sfx.brk();
+  } else if (e.type === 'shoot') {
+    sfx.shoot();
+  }
+}
+function processEvents(s) {
+  const evs = s.events || [];
+  if (!evs.length) return;
+  const maxSeq = evs[evs.length - 1].seq;
+  if (lastEventSeq === null) { lastEventSeq = maxSeq; return; } // 接続直後は過去分を再生しない
+  for (const e of evs) if (e.seq > lastEventSeq) playEventFx(e);
+  if (maxSeq > lastEventSeq) lastEventSeq = maxSeq;
+}
 
 function selectedSkill() {
   if (!state || !state.me.hand) return null;
@@ -541,6 +681,7 @@ function render() {
     $('winner').classList.add('hidden');
     $('rematchBtn').classList.add('hidden');
   }
+  processEvents(s); // v5.3：新規イベントぶんだけエフェクト／効果音を再生する
 }
 
 const saved = localStorage.getItem('afa-session');
