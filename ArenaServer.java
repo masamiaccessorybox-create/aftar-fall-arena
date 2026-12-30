@@ -27,6 +27,7 @@ public class ArenaServer {
                 rooms.values().removeIf(r -> now - r.lastTouched > ROOM_TTL_MS);
                 for (Match r : rooms.values()) {
                     r.tick();
+                    r.cpuAct();
                     broadcast(r);
                 }
             } catch (Exception ignored) {}
@@ -64,6 +65,19 @@ public class ArenaServer {
         Match r = new Match(newCode());
         r.p1 = new Match.Fighter(name, newToken());
         rooms.put(r.code, r);
+        return Map.of("code", r.code, "token", r.p1.token);
+    }
+
+    /** CPU練習モード：CPUが2人目として即参加し、そのまま対戦開始する。 */
+    static Map<String, Object> createCpuRoom(String name) {
+        Match r = new Match(newCode());
+        r.p1 = new Match.Fighter(name, newToken());
+        r.p2 = new Match.Fighter("CPU", newToken());
+        r.p2.cpu = true;
+        r.cpuMatch = true;
+        rooms.put(r.code, r);
+        r.lastTouched = System.currentTimeMillis();
+        r.start();
         return Map.of("code", r.code, "token", r.p1.token);
     }
 
@@ -227,6 +241,10 @@ public class ArenaServer {
                     return r.containsKey("error") ? err((String) r.get("error"))
                             : "{\"ok\":true,\"code\":\"" + r.get("code") + "\",\"token\":\"" + r.get("token") + "\"}";
                 }
+                case "/api/room/cpu": {
+                    var r = createCpuRoom(JsonLite.getStringOr(body, "name", "プレイヤー1"));
+                    return "{\"ok\":true,\"code\":\"" + r.get("code") + "\",\"token\":\"" + r.get("token") + "\"}";
+                }
                 case "/api/room/quick": {
                     var r = quickMatch(JsonLite.getStringOr(body, "name", "プレイヤー"));
                     return "{\"ok\":true,\"code\":\"" + r.get("code") + "\",\"token\":\"" + r.get("token") + "\"}";
@@ -234,7 +252,7 @@ public class ArenaServer {
                 case "/api/room/leave": {
                     Match r = rooms.get(JsonLite.getStringOr(body, "code", ""));
                     Match.Fighter f = findFighter(r, JsonLite.getString(body, "token"));
-                    if (r != null && f != null && r.p2 == null) rooms.remove(r.code);
+                    if (r != null && f != null && (r.p2 == null || r.cpuMatch)) rooms.remove(r.code);
                     return "{\"ok\":true}";
                 }
                 case "/api/room/state": {
