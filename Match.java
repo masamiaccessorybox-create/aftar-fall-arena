@@ -6,7 +6,7 @@ import java.util.*;
  * - ENは時間で回復する（最大10.0、毎秒+1.0）
  * - ダイスを振る（無料）と、出た目に割り当てたスキルが「セット」される
  * - セットしたスキルを使うとEN消費。使いづらい場合はENを払って破棄し、振り直す
- * - キャラには向きがあり、背後からの攻撃はダメージ1.5倍
+ * - 背後ボーナスはなし。ダメージはスキルの数値そのまま（向きは移動・攻撃方向の表示のみ）
  * 状態はすべてサーバー側で持ち、クライアントは表示と入力だけを行う。
  */
 public class Match {
@@ -14,7 +14,7 @@ public class Match {
     static final int MAX_HP = 30;
     static final int MAX_EN = 100;          // 0.1単位（100 = 10.0）
     static final int REGEN_PER_TICK = 1;    // 100msごとに+0.1 → 毎秒+1.0
-    static final int MOVE_COST = 10;        // 1マス = 1.0
+    static final int MOVE_COST = 2;         // 1歩（4方向1マス）= 0.2。斜め移動はなし（スティックの斜め入力は強い方の軸に寄せる）
     static final int DISCARD_COST = 10;     // 破棄 = 1.0
     static final long MOVE_CD_MS = 150;
     static final long ROLL_CD_MS = 500;
@@ -152,10 +152,8 @@ public class Match {
                 return null;
             }
             int dmg = rollDice(s.dice) + s.plus;
-            boolean back = isBehind(me, foe);
-            if (back) dmg = (int) Math.floor(dmg * 1.5);
             foe.hp -= dmg;
-            addLog(me.name + "の" + s.name + "！" + (back ? "背後からの一撃！" : "") + foe.name + "に" + dmg + "ダメージ");
+            addLog(me.name + "の" + s.name + "！" + foe.name + "に" + dmg + "ダメージ");
             if (foe.hp <= 0) {
                 foe.hp = 0;
                 phase = "finished";
@@ -165,17 +163,6 @@ public class Match {
             return null;
         }
         return "不明なコマンドです";
-    }
-
-    /** 攻撃者atkが、防御者defの背後（defの向きの反対側）にいるか。 */
-    boolean isBehind(Fighter atk, Fighter def) {
-        switch (def.facing) {
-            case "right": return atk.x < def.x;
-            case "left":  return atk.x > def.x;
-            case "up":    return atk.y > def.y;
-            case "down":  return atk.y < def.y;
-            default: return false;
-        }
     }
 
     int rollDice(int n) {
