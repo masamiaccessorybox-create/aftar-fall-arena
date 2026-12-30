@@ -36,6 +36,17 @@
   .portrait { width: 30px; height: 30px; object-fit: contain; float: left; margin-right: 6px; image-rendering: pixelated; }
   /* 盤面 */
   #board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; margin-bottom: 6px; touch-action: none; }
+  /* v5.2：ダンジョン背景（board-bg.webp）が読み込めた時だけ敷く。失敗時は従来の単色タイルのまま（フォールバック）。
+     背景側に目地があるため、マスは透明にし、区切りはごく薄い線だけにする（二重の目地を避ける） */
+  #board.has-bg { background-image: url('/img/board-bg.webp'); background-size: 100% 100%; background-repeat: no-repeat; }
+  #board.has-bg .cell { background: transparent; border-color: rgba(0,0,0,.30); }
+  #board.has-bg .cell.lane { background: rgba(212,175,55,.12); }
+  #board.has-bg .cell.aim { background: rgba(255,215,94,.30); }
+  #board.has-bg .cell.aim.foe { background: rgba(255,110,90,.30); }
+  #board.has-bg .cell.tele { background: rgba(190,45,30,.55); border-color: rgba(255,120,100,.85); }
+  #board.has-bg .cell.tele.mine { background: rgba(212,160,40,.50); border-color: rgba(255,215,94,.85); }
+  #board.has-bg .cell.tapped { background: rgba(255,215,94,.35); }
+  #board.has-bg .cell.obs { background: transparent; }
   .cell { aspect-ratio: 1; background: #1d1913; border: 1px solid #33291a; border-radius: 4px; position: relative; overflow: hidden; cursor: pointer; }
   .cell img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
   .cell.lane { background: #2e2410; }
@@ -50,6 +61,12 @@
   .rock.s2 { background-color: #6b5a41; background-image: linear-gradient(115deg, transparent 46%, rgba(0,0,0,.55) 48%, transparent 51%); }
   .rock.s3 { background-color: #7a4a32; background-image: linear-gradient(115deg, transparent 44%, rgba(0,0,0,.6) 47%, transparent 50%), linear-gradient(30deg, transparent 55%, rgba(0,0,0,.6) 58%, transparent 61%); }
   .cell.parry { outline: 3px solid #3fd8e0; outline-offset: -3px; box-shadow: inset 0 0 8px #3fd8e0; }
+  /* v5.2：遠距離のため中に出る狙いのライン（薄く光る直線マス） */
+  .cell.aim { background: rgba(255,215,94,.20); }
+  .cell.aim.foe { background: rgba(255,110,90,.20); }
+  /* v5.2：ため中のキャラは光って脈打つ（受ける側がタイミングを計れるように） */
+  .cell.charging { animation: chargePulse .26s ease-in-out infinite alternate; }
+  @keyframes chargePulse { from { box-shadow: inset 0 0 2px 1px rgba(255,215,94,.35); filter: brightness(1.05); } to { box-shadow: inset 0 0 10px 4px rgba(255,215,94,.95); filter: brightness(1.6); } }
   .proj { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #ffd75e; text-shadow: 0 0 4px #000, 0 0 2px #000; pointer-events: none; }
   .proj.foe { color: #ff8a76; }
   .dir { position: absolute; right: 1px; bottom: 0; font-size: 10px; color: #ffd75e; text-shadow: 0 0 3px #000; }
@@ -202,6 +219,10 @@ function enterGame() {
   document.body.style.overflow = 'hidden';
   $('roomCode').textContent = session.code;
   ['human.webp', 'warrior.webp'].forEach(f => { const i = new Image(); i.src = '/img/' + f; });
+  // v5.2：盤面背景。読み込めたら has-bg を付けて背景表示に切り替える。失敗したら付けない（従来表示のまま）
+  const bgImg = new Image();
+  bgImg.onload = () => $('board').classList.add('has-bg');
+  bgImg.src = '/img/board-bg.webp';
   buildBoard(); startPolling(); connectWs();
 }
 $('leaveBtn').onclick = async () => {
@@ -455,6 +476,15 @@ function render() {
       }
     });
   }
+  // v5.2：遠距離のため中の狙いのライン（発射方向の直線マスを薄く光らせる）
+  (s.charges || []).forEach(ch => {
+    if (ch.kind !== 'shot') return;
+    (ch.line || []).forEach(c => {
+      const cell = cells[c.y * 10 + c.x];
+      cell.classList.add('aim');
+      if (!ch.mine) cell.classList.add('foe');
+    });
+  });
   // 近距離スキルの予告マス（攻撃ライン）
   (s.telegraphs || []).forEach(t => {
     const c = cells[t.y * 10 + t.x];
@@ -465,10 +495,12 @@ function render() {
   const mc = cells[s.me.y * 10 + s.me.x];
   mc.classList.add('me'); mc.innerHTML = cellContent(s.youAre, s.me.facing);
   if (s.me.parryActive) mc.classList.add('parry'); // パリィ中は自分の表示も変わる
+  if (s.me.charging) mc.classList.add('charging'); // v5.2：ため中は光って脈打つ
   if (s.opponent) {
     const oc = cells[s.opponent.y * 10 + s.opponent.x];
     oc.classList.add('foe'); oc.innerHTML = cellContent(3 - s.youAre, s.opponent.facing);
     if (s.opponent.parryActive) oc.classList.add('parry'); // 相手のパリィ中も見える
+    if (s.opponent.charging) oc.classList.add('charging'); // v5.2：相手のためも見える
   }
   // 飛翔体（弾）。キャラのいるマスではキャラ表示を優先する
   (s.projectiles || []).forEach(p => {
@@ -483,7 +515,7 @@ function render() {
     $('hand').innerHTML = (s.me.hand || []).map((c, i) =>
       '<div class="hcard' + (i === selIdx ? ' sel' : '') + (s.me.en * 10 < c.cost ? ' cant' : '') + '" data-i="' + i + '">'
       + '<div class="nm">' + c.name + '</div>'
-      + '<div class="info">' + (c.kind === 'heal' ? '回復 ' + c.dice + 'd+' + c.plus : (c.projectile ? '弾 ' : '近 ') + '射程' + c.range + ' / ' + c.dice + 'd+' + c.plus) + '<br>EN ' + (c.cost / 10) + '</div></div>').join('');
+      + '<div class="info">' + (c.kind === 'heal' ? '回復 ' + c.dice + 'd+' + c.plus : (c.projectile ? '弾 ' : '近 ') + '射程' + c.range + ' / ' + c.dice + 'd+' + c.plus + ' / ため' + (c.windup / 1000).toFixed(1)) + '<br>EN ' + (c.cost / 10) + '</div></div>').join('');
     document.querySelectorAll('.hcard').forEach(el => {
       el.addEventListener('click', () => {
         if (suppressHandClick) { suppressHandClick = false; return; } // スワイプ発動直後のclickは選択にしない

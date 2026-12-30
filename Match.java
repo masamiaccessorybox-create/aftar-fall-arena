@@ -11,13 +11,18 @@ import java.util.*;
  * - スキルの使用は「手札を選んで盤面のマスをタップ」で行う。方向は自キャラから
  *   タップマスへの主軸で判定し、マスまでの距離は射程判定に使う
  * - v5：遠距離スキルは飛翔体（1マス150msで直進し、届いた時点で命中判定）。
- *   近距離スキルは予備動作250ms（攻撃マスを予告表示し、250ms後に判定。その間に逃げれば当たらない）
+ *   近距離スキルは予備動作（攻撃マスを予告表示し、予告時間の後に判定。その間に逃げれば当たらない。
+ *   予告時間は当初250ms固定だったが、v5.2でスキルごとのため時間に置き換えた）
  * - v5：パリィ（専用ボタン）。受付400ms、コストEN2。
  *   遠距離は弾を跳ね返し、近距離は受けるダメージの50%（切り捨て）を攻撃側へ反射する
  * - v5.1：パリィのクールダウン2秒を廃止し、コストEN2のみで何度でも使えるようにした
  *   （連打するとENが枯れるのが歯止め。受付中の再押下ではENを二重に消費しない）
  * - v5.1追加：障害物。盤面に4個を点対称で固定生成する。移動不可・飛翔体を遮り、
  *   攻撃ダメージでHPが減って0で壊れる（HP10、表示はひび割れ3段階のみで数値は出さない）
+ * - v5.2：全攻撃スキルに「ため」（スキルごとの時間。斬撃300／突き350／波動450／狙撃500／強撃600ms）。
+ *   遠距離はため終わりに弾を発射し、ため中は狙いのラインが表示される。近距離は従来の予告時間が
+ *   スキルごとのため時間になる。ため中の攻撃者は移動できず、別のスキルも使えない
+ *   （ダメージを受けてもキャンセルしない）。受ける側はためを見てパリィ／回避の準備ができる
  * - 背後ボーナスはなし。ダメージはスキルの数値そのまま
  * 状態はすべてサーバー側で持ち、クライアントは表示と入力だけを行う。
  */
@@ -35,7 +40,7 @@ public class Match {
     static final long PARRY_WINDOW_MS = 400;      // 受付時間
     // v5.1：クールダウンは廃止（コストEN2のみ。連打でENが枯れることが歯止めになる）
     static final long PROJECTILE_MS_PER_CELL = 150; // 飛翔体：1マス150ms
-    static final long MELEE_WINDUP_MS = 250;        // 近距離：予備動作250ms
+    // v5.2：近距離の予備動作250ms固定は廃止し、ため時間はスキルごとに持つ（Skill.windup）
     // 障害物：4個を点対称（180度回転対称）に固定配置する。初期位置とその隣接マスには置かない
     static final int OBSTACLE_MAX_HP = 10;
     static final int[][] OBSTACLE_POS = { {4, 1}, {5, 4}, {3, 3}, {6, 2} };
@@ -65,12 +70,20 @@ public class Match {
         long nextMoveAt;        // 次に1マス進む時刻
     }
 
-    /** 近距離スキルの予備動作（予告）。resolveAt に攻撃ライン上を判定する。 */
+    /** 近距離スキルの予備動作（予告）。resolveAt に攻撃ライン上を判定する。resolveAt は使用時刻＋スキルごとのため時間。 */
     static class PendingMelee {
         Fighter attacker, target;
         Skill skill;
         int ox, oy, dx, dy, range; // 発動時の攻撃者位置を原点とするライン
         long resolveAt;
+    }
+
+    /** v5.2：遠距離スキルの「ため」。fireAt に攻撃者の現在位置から弾を発射する。ため中は狙いのラインを表示する。 */
+    static class PendingShot {
+        Fighter attacker;
+        Skill skill;
+        int dx, dy; // 使用時に決まった発射方向（ため中に変わらない）
+        long fireAt;
     }
 
     final String code;
@@ -84,6 +97,7 @@ public class Match {
     final Deque<String> logs = new ArrayDeque<>();
     final List<Projectile> projectiles = new ArrayList<>();
     final List<PendingMelee> pendingMelees = new ArrayList<>();
+    final List<PendingShot> pendingShots = new ArrayList<>();
     final int[][] obsHp = new int[W][H]; // 障害物の残HP（0=なし／壊れた）
     long lastTouched = System.currentTimeMillis();
     final Random rnd = new Random();
@@ -96,6 +110,14 @@ public class Match {
     }
 
     boolean parryActive(Fighter f, long now) { return f != null && now <= f.parryUntil; }
+
+    /** v5.2：ため中かどうか（遠距離のため待ち、または近距離の予告中）。ため中は移動も他のスキル使用もできない。 */
+    boolean isCharging(Fighter f) {
+        if (f == null) return false;
+        for (PendingShot ps : pendingShots) if (ps.attacker == f) return true;
+        for (PendingMelee pm : pendingMelees) if (pm.attacker == f) return true;
+        return false;
+    }
 
     /** ダメージ適用と勝敗判定。戻り値：対戦が終了したか。 */
     synchronized boolean applyDamage(Fighter victim, int dmg) {
@@ -208,6 +230,7 @@ public class Match {
         cpuStuckTicks = 0; lastCpuAt = System.currentTimeMillis(); lastCpuReactAt = 0;
         projectiles.clear();
         pendingMelees.clear();
+        pendingShots.clear();
         for (int x = 0; x < W; x++) Arrays.fill(obsHp[x], 0);
         for (int[] p : OBSTACLE_POS) obsHp[p[0]][p[1]] = OBSTACLE_MAX_HP;
         initDeck(p1);
@@ -239,9 +262,29 @@ public class Match {
             }
             if (f.en >= MAX_EN) f.regenAccHundredths = 0;
         }
+        fireShots(now);
+        if (!phase.equals("fighting")) return;
         stepProjectiles(now);
         if (!phase.equals("fighting")) return;
         resolveMelees(now);
+    }
+
+    /** v5.2：ためが終わった遠距離スキルを発射する（弾を生成し、通常の飛翔体処理へ渡す）。 */
+    synchronized void fireShots(long now) {
+        Iterator<PendingShot> it = pendingShots.iterator();
+        while (it.hasNext()) {
+            PendingShot ps = it.next();
+            if (now < ps.fireAt) continue;
+            it.remove();
+            Projectile pr = new Projectile();
+            pr.owner = ps.attacker;
+            pr.skill = ps.skill;
+            pr.x = ps.attacker.x; pr.y = ps.attacker.y; // ため中は移動できないため使用時と同じ位置
+            pr.dx = ps.dx; pr.dy = ps.dy;
+            pr.nextMoveAt = now + PROJECTILE_MS_PER_CELL;
+            projectiles.add(pr);
+            addLog(ps.attacker.name + "は" + ps.skill.name + "を放った！");
+        }
     }
 
     /** 飛翔体を時刻ベースで進める（1マス150ms）。命中・パリィ反射・消滅を判定する。 */
@@ -374,6 +417,18 @@ public class Match {
                 }
                 if (onLine && rnd.nextDouble() < 0.40) {
                     String dir = pm.dx != 0 ? (me.y > 0 ? "up" : "down") : (me.x > 0 ? "left" : "right");
+                    dir = cpuPickMove(me, foe, dir);
+                    if (dir != null) command(me, "move:" + dir);
+                    return;
+                }
+            }
+            // v5.2：相手の遠距離のため（狙いのラインが自分を向いている）を見たら、たまに横へ逃げてラインから外れる
+            for (PendingShot ps : pendingShots) {
+                if (ps.attacker == me) continue;
+                boolean onLine = (ps.dx != 0 && me.y == ps.attacker.y && (me.x - ps.attacker.x) * ps.dx > 0)
+                        || (ps.dy != 0 && me.x == ps.attacker.x && (me.y - ps.attacker.y) * ps.dy > 0);
+                if (onLine && rnd.nextDouble() < 0.40) {
+                    String dir = ps.dx != 0 ? (me.y > 0 ? "up" : "down") : (me.x > 0 ? "left" : "right");
                     dir = cpuPickMove(me, foe, dir);
                     if (dir != null) command(me, "move:" + dir);
                     return;
@@ -512,6 +567,7 @@ public class Match {
 
         if (cmd.startsWith("move:")) {
             String dir = cmd.substring(5);
+            if (isCharging(me)) return null; // v5.2：ため中は移動できない（静かに無視。撃つと決めたらコミットする）
             if (now - me.lastMoveAt < MOVE_CD_MS) return null; // 連打は静かに無視
             if (me.en < MOVE_COST) return "ENが足りません";
             int nx = me.x, ny = me.y;
@@ -568,6 +624,7 @@ public class Match {
             }
             if (idx < 0 || idx >= me.hand.size()) return "その手札はありません";
             Skill s = me.hand.get(idx);
+            if (isCharging(me)) return "ため中は他のスキルを使えません"; // v5.2：ため中のスキル使用は不可（回復含む）
             if (me.en < s.cost) return "ENが足りません";
             if (s.kind.equals("heal")) {
                 // 回復は自分対象：自分のマスをタップしても発動する（v5.1でスキル十字キーの真ん中ボタン＝自分用も復活）
@@ -599,18 +656,18 @@ public class Match {
             int dx = dir.equals("right") ? 1 : dir.equals("left") ? -1 : 0;
             int dy = dir.equals("down") ? 1 : dir.equals("up") ? -1 : 0;
             if (s.projectile) {
-                // 遠距離：飛翔体を生成。即時判定はせず、tickで1マス150msずつ進む
-                Projectile pr = new Projectile();
-                pr.owner = me;
-                pr.skill = s;
-                pr.x = me.x; pr.y = me.y;
-                pr.dx = dx; pr.dy = dy;
-                pr.nextMoveAt = now + PROJECTILE_MS_PER_CELL;
-                projectiles.add(pr);
-                addLog(me.name + "は" + s.name + "を放った！");
+                // v5.2 遠距離：即発射せず、スキルごとのため時間だけ「ため状態」になってから弾を発射する。
+                // ため中は狙いのラインが相手にも見える（パリィ／回避の準備用）
+                PendingShot ps = new PendingShot();
+                ps.attacker = me;
+                ps.skill = s;
+                ps.dx = dx; ps.dy = dy;
+                ps.fireAt = now + s.windup;
+                pendingShots.add(ps);
+                addLog(me.name + "は" + s.name + "をためている…");
                 return null;
             }
-            // 近距離：予備動作250ms。攻撃ラインを予告し、250ms後に相手がライン上にいれば命中
+            // 近距離：スキルごとのため時間ぶん予告する。攻撃ラインを予告し、ため終わりに相手がライン上にいれば命中
             PendingMelee pm = new PendingMelee();
             pm.attacker = me;
             pm.target = foe;
@@ -618,8 +675,9 @@ public class Match {
             pm.ox = me.x; pm.oy = me.y;
             pm.dx = dx; pm.dy = dy;
             pm.range = s.range;
-            pm.resolveAt = now + MELEE_WINDUP_MS;
+            pm.resolveAt = now + s.windup;
             pendingMelees.add(pm);
+            addLog(me.name + "は" + s.name + "をためている…");
             return null;
         }
         if (cmd.equals("roll")) return "ダイスは廃止されました（手札は自動で補充されます）";
@@ -691,6 +749,42 @@ public class Match {
             }
         }
         sb.append("]");
+        // v5.2：ため状態（遠距離のため＋近距離の予告中）。遠距離は狙いのライン（障害物か盤面端までの直線マス）も含む
+        sb.append(",\"charges\":[");
+        boolean firstCharge = true;
+        for (PendingShot ps : pendingShots) {
+            if (!firstCharge) sb.append(",");
+            firstCharge = false;
+            sb.append("{\"x\":").append(ps.attacker.x).append(",\"y\":").append(ps.attacker.y)
+              .append(",\"dx\":").append(ps.dx).append(",\"dy\":").append(ps.dy)
+              .append(",\"skill\":\"").append(ps.skill.name).append("\"")
+              .append(",\"kind\":\"shot\"")
+              .append(",\"mine\":").append(ps.attacker == me)
+              .append(",\"msLeft\":").append(Math.max(0, ps.fireAt - now))
+              .append(",\"line\":[");
+            boolean firstLine = true;
+            for (int i = 1; ; i++) {
+                int cx = ps.attacker.x + ps.dx * i, cy = ps.attacker.y + ps.dy * i;
+                if (cx < 0 || cx >= W || cy < 0 || cy >= H) break;
+                if (!firstLine) sb.append(",");
+                firstLine = false;
+                sb.append("{\"x\":").append(cx).append(",\"y\":").append(cy).append("}");
+                if (obsHp[cx][cy] > 0) break; // ラインは障害物で止まる
+            }
+            sb.append("]}");
+        }
+        for (PendingMelee pm : pendingMelees) {
+            if (!firstCharge) sb.append(",");
+            firstCharge = false;
+            sb.append("{\"x\":").append(pm.ox).append(",\"y\":").append(pm.oy)
+              .append(",\"dx\":").append(pm.dx).append(",\"dy\":").append(pm.dy)
+              .append(",\"skill\":\"").append(pm.skill.name).append("\"")
+              .append(",\"kind\":\"melee\"")
+              .append(",\"mine\":").append(pm.attacker == me)
+              .append(",\"msLeft\":").append(Math.max(0, pm.resolveAt - now))
+              .append(",\"line\":[]}");
+        }
+        sb.append("]");
         sb.append(",\"logs\":[");
         boolean first = true;
         for (String l : logs) { if (!first) sb.append(","); first = false; sb.append("\"").append(esc(l)).append("\""); }
@@ -707,6 +801,8 @@ public class Match {
         sb.append(",\"facing\":\"").append(f.facing).append("\"");
         // パリィ状態は相手にも見える（読み合いのため）
         sb.append(",\"parryActive\":").append(parryActive(f, now));
+        // v5.2：ため中かどうかも相手に見える（キャラの光る演出用）
+        sb.append(",\"charging\":").append(isCharging(f));
         if (self) {
             // v5.1：CD廃止に伴い parryCdMs は互換のため常に0を返す（クライアントは表示に使わない）
             sb.append(",\"parryCdMs\":0");
